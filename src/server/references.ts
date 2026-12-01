@@ -98,6 +98,11 @@ export interface UnitInfo {
   name?: string;
   /** Qualified template id (templates only). */
   templateId?: string;
+  /**
+   * How resource expression fields (requires, template-filter) resolve
+   * names: imported aliases first, then the implicit namespace.
+   */
+  resourceScopes?: Record<string, ResourceScope>;
   /** Aliases from template-imports and the qualified ids they import. */
   templateImports?: { alias: string; target: string }[];
   generated: GeneratedId[];
@@ -114,6 +119,11 @@ export interface UnitInfo {
   problems: Problem[];
   start: number;
   end: number;
+}
+
+export interface ResourceScope {
+  namespace: string;
+  imports: { alias: string; target: string }[];
 }
 
 /** The resource job that exposes manifest entries by their resource key. */
@@ -394,6 +404,13 @@ class Extractor {
 
   /** Mirrors ResourceExpression.resource_id_list. */
   private resourceProgram(name: string, namespace: string, imports: ImportStmt[]) {
+    this.info.resourceScopes = {
+      ...this.info.resourceScopes,
+      [name]: {
+        namespace,
+        imports: imports.map((stmt) => ({ alias: stmt.alias, target: `${stmt.namespace}::${stmt.partialId}` })),
+      },
+    };
     for (const line of lineField(this.fields.get(name))) {
       for (const alias of resourceNames(line)) {
         const imported = imports.find((stmt) => stmt.alias === alias.text);

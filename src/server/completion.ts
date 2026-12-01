@@ -1,7 +1,8 @@
 /**
  * Completion of unit ids in test plan "include", "exclude",
- * "bootstrap_include" and "nested_part" fields, and in template
- * "template-resource".
+ * "bootstrap_include" and "nested_part" fields, in template
+ * "template-resource", and of resource names in "requires" and
+ * "template-filter".
  */
 
 import { WorkspaceIndex } from "./index";
@@ -31,7 +32,7 @@ export interface CompletionContext {
 
 export interface Candidate {
   label: string;
-  kind: "job" | "template" | "test plan" | "import";
+  kind: "job" | "template" | "test plan" | "import" | "function";
   summary?: string;
 }
 
@@ -239,4 +240,82 @@ export function keyCandidates(index: WorkspaceIndex, context: KeyCompletion): Ke
     .map(([label, sources]) => ({ label, printed: sources.some((s) => s.kind !== "usage") }))
     // Other units' usages are only hints when the output is partly known
     .filter((candidate) => candidate.printed || !complete);
+}
+
+/** Functions a resource expression may call (ResourceNodeVisitor). */
+const RESOURCE_FUNCTIONS = ["len", "bool", "int", "float"];
+const RESOURCE_FIELDS = ["requires", "template-filter"];
+
+export interface NameCompletion {
+  field: string;
+  prefix: string;
+  start: number;
+}
+
+/** A name being typed in a resource expression, outside strings. */
+export function nameCompletionContext(text: string, offset: number, unit: UnitInfo | undefined): NameCompletion | undefined {
+  const found = fieldAt(text, offset);
+  if (!found || !RESOURCE_FIELDS.includes(found.field) || !unit?.resourceScopes?.[found.field]) {
+    return undefined;
+  }
+  // Drop indentation and a YAML list marker
+  const value = found.value.replace(/^\s*(-\s+)?/, "");
+  if (/^[|>]/.test(value) || inString(value)) {
+    return undefined;
+  }
+  const match = /(?<![\w.])[A-Za-z_]\w*$|(?<![\w.])$/.exec(value);
+  if (!match) {
+    return undefined;
+  }
+  return { field: found.field, prefix: match[0], start: offset - match[0].length };
+}
+
+function inString(value: string): boolean {
+  let quote = "";
+  for (let i = 0; i < value.length; i++) {
+    const c = value[i];
+    if (quote && c === "\\") {
+      i++;
+    } else if (quote ? c === quote : c === "'" || c === '"') {
+      quote = quote ? "" : c;
+    }
+  }
+  return quote !== "";
+}
+
+/**
+ * Names a resource expression can use (ResourceExpression): aliases from
+ * the imports, resource jobs of the implicit namespace by partial id, and
+ * the allowed functions.
+ */
+export function nameCandidates(index: WorkspaceIndex, unit: UnitInfo, context: NameCompletion): Candidate[] {
+  const scope = unit.resourceScopes?.[context.field];
+  if (!scope) {
+    return [];
+  }
+  const candidates = new Map<string, Candidate>();
+  const identifier = /^[A-Za-z_]\w*$/;
+  for (const { alias, target } of scope.imports) {
+    const def = index.definitions(target).find((d) => satisfies("resource", d));
+    if (!candidates.has(alias)) {
+      candidates.set(alias, { label: alias, kind: "import", summary: def?.summary ?? target });
+    }
+  }
+  const prefix = `${scope.namespace}::`;
+  for (const id of index.allIds()) {
+    const partial = id.slice(prefix.length);
+    if (!id.startsWith(prefix) || !identifier.test(partial) || candidates.has(partial)) {
+      continue;
+    }
+    const def = index.definitions(id).find((d) => satisfies("resource", d));
+    if (def) {
+      candidates.set(partial, { label: partial, kind: "job", summary: def.summary ?? id });
+    }
+  }
+  for (const name of RESOURCE_FUNCTIONS) {
+    if (!candidates.has(name)) {
+      candidates.set(name, { label: name, kind: "function", summary: "built-in function" });
+    }
+  }
+  return [...candidates.values()];
 }

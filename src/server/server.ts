@@ -29,7 +29,14 @@ import {
   WorkspaceEdit,
 } from "vscode-languageserver/node";
 import { TextDocument } from "vscode-languageserver-textdocument";
-import { completionCandidates, completionContext, keyCandidates, keyCompletionContext } from "./completion";
+import {
+  completionCandidates,
+  completionContext,
+  keyCandidates,
+  keyCompletionContext,
+  nameCandidates,
+  nameCompletionContext,
+} from "./completion";
 import { environFixes, undeclaredMessage } from "./environ";
 import { hoverMarkdown, resourceKeyMarkdown } from "./hover";
 import { findManifestReferences, findReferences, manifestKeysAt, targetsAt } from "./usages";
@@ -341,6 +348,7 @@ const COMPLETION_KIND = {
   template: CompletionItemKind.Class,
   "test plan": CompletionItemKind.Module,
   import: CompletionItemKind.Reference,
+  function: CompletionItemKind.Keyword,
 };
 
 connection.onCompletion(({ textDocument, position }): CompletionItem[] => {
@@ -361,6 +369,17 @@ connection.onCompletion(({ textDocument, position }): CompletionItem[] => {
       kind: CompletionItemKind.Field,
       detail: candidate.printed ? `printed by ${keyContext.resource}` : "used by other units",
       sortText: `${candidate.printed ? 0 : 1}${candidate.label}`,
+      textEdit: { range, newText: candidate.label },
+    }));
+  }
+  const nameContext = nameCompletionContext(doc.getText(), offset, unit);
+  if (nameContext && unit) {
+    const range = { start: doc.positionAt(nameContext.start), end: position };
+    return nameCandidates(index, unit, nameContext).map((candidate) => ({
+      label: candidate.label,
+      kind: COMPLETION_KIND[candidate.kind],
+      detail: candidate.summary,
+      sortText: `${["import", "job"].indexOf(candidate.kind) + 1 || 3}${candidate.label}`,
       textEdit: { range, newText: candidate.label },
     }));
   }

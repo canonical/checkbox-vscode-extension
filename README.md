@@ -58,6 +58,14 @@ A VS Code extension with a language server for Checkbox unit files: PXU
 - **Completion** in `template-resource` of `template` units: the aliases
   from `template-imports`, then resource job ids (partial ids in the
   template's namespace; type `namespace::` to get qualified ids).
+- **Completion** of resource names in `requires` and `template-filter`
+  (each line or YAML list item), mirroring how plainbox resolves them:
+  - the aliases from `imports` (`template-imports` for `template-filter`),
+    such as `manifest`;
+  - resource jobs of the unit's namespace by partial id (for
+    `template-filter`, the namespace of `template-resource`); jobs from other
+    namespaces must be imported first;
+  - the functions an expression may call: `len`, `bool`, `int` and `float`.
 - **Resource keys** (`res.key` in `requires` and `template-filter`, and
   `{key}` or `{{ key }}` placeholders in templates):
   - **Completion** after `res.` or `{`: the keys the resource job prints,

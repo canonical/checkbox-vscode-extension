@@ -1,7 +1,12 @@
 import * as assert from "node:assert/strict";
 import { test } from "node:test";
 import { WorkspaceIndex } from "../src/server/index";
-import { completionCandidates, completionContext } from "../src/server/completion";
+import {
+  completionCandidates,
+  completionContext,
+  nameCandidates,
+  nameCompletionContext,
+} from "../src/server/completion";
 import { hoverMarkdown } from "../src/server/hover";
 import { renameEdits, renameTargetAt } from "../src/server/rename";
 import { resolve } from "../src/server/resolve";
@@ -413,6 +418,52 @@ parameters: [{"x": 1}]
   assert.ok(!labels.includes("job:plain"));
   // Parametric templates cannot have a template-resource
   assert.equal(contextAt(text.lastIndexOf("|") - 1).context, undefined);
+});
+
+test("requires completion lists imports, resources of the namespace and functions", () => {
+  const text = `id: j
+plugin: shell
+imports:
+  - from zz import zres as z
+  - from ns import res
+requires:
+  - z.x == 'a|' and r|
+  - |
+---
+unit: template
+template-resource: zz::zres
+template-imports: from ns import plain as p
+id: t/{x}
+plugin: shell
+template-filter: |
+`;
+  const source = text.replace(/\|/g, "");
+  const offsets: number[] = [];
+  for (let i = text.indexOf("|"); i !== -1; i = text.indexOf("|", i + 1)) {
+    offsets.push(i - offsets.length);
+  }
+  const { index, entry } = makeIndex(source, "/p/units/r.yaml");
+  index.setProvider("/z/manage.py", 'setup(name="zz:z")');
+  index.updateFile("/z/units/z.pxu", "id: zres\nplugin: resource\n_summary: Z\n\nid: zother\nplugin: resource\n");
+  const at = (offset: number) => {
+    const unit = [...entry.units].reverse().find((u) => u.start <= offset);
+    const context = nameCompletionContext(source, offset, unit);
+    return context && { context, labels: nameCandidates(index, unit!, context).map((c) => `${c.kind}:${c.label}`) };
+  };
+  // Inside a string: nothing
+  assert.equal(at(offsets[0]), undefined);
+  const typed = at(offsets[1])!;
+  assert.deepEqual(typed.context, { field: "requires", prefix: "r", start: offsets[1] - 1 });
+  assert.deepEqual(typed.labels.slice(0, 2), ["import:z", "import:res"]);
+  assert.ok(typed.labels.includes("job:sibling") && typed.labels.includes("function:len"));
+  // Not a resource job, or not in the job's namespace without an import
+  assert.ok(!typed.labels.includes("job:plain") && !typed.labels.includes("job:zother"));
+  // A new YAML list element
+  assert.equal(at(offsets[2])!.context.prefix, "");
+  // template-filter: template-imports and the template-resource namespace
+  const filter = at(offsets[3])!.labels;
+  assert.ok(filter.includes("import:p") && filter.includes("job:zres") && filter.includes("job:zother"));
+  assert.ok(!filter.includes("job:res"));
 });
 
 test("completion candidates by field", () => {

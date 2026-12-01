@@ -21,6 +21,12 @@ and diagnostics for unit references.
   `includedUnits` lists what the plan's `include` and, recursively, its
   `nested_part` plans select, mirroring plainbox
   `TestPlanUnit.get_qualifier`.
+- Names in `requires` and `template-filter` resolve like plainbox
+  `ResourceExpression`: an `imports` alias (`template-imports` for filters)
+  wins, otherwise the name is a partial id in the implicit namespace (the
+  provider's, or the `template-resource` namespace for filters).
+  `UnitInfo.resourceScopes` records both per field; `nameCandidates` and
+  `resourceProgram` (`references.ts`) must agree on them.
 - `src/server/usages.ts` implements find all references. It checks every
   reference with `refersTo` (`resolve.ts`), which must give the same answer
   as `resolve()` restricted to the targets; it only exists because resolving
