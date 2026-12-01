@@ -86,6 +86,22 @@ A VS Code extension with a language server for Checkbox unit files: PXU
   On a manifest entry `id` or on `manifest.<key>` in a `requires`, it lists
   every `manifest.<key>` that uses the same resource key, including keys with
   template placeholders such as `manifest.has_{name}`.
+- **Rename symbol** (F2) on a unit `id` or on a reference to it. It renames
+  the id and every reference to it in all providers, and keeps each
+  reference's form: `ns::old` becomes `ns::new` and a partial `old` becomes
+  `new`. It also renames:
+  - the `imports` statements that name the unit (their `as` aliases do not
+    change);
+  - test plan entries written as the id itself, even when the id contains
+    regular expression characters such as `.`;
+  - explicit references to the `after-suspend-` jobs that the unit's
+    `also-after-suspend` flags generate;
+  - `manifest.<key>` uses of a manifest entry without a `resource-key`.
+
+  Templates, template instances, generated ids (siblings, `after-suspend-`)
+  and regular expressions such as `after-suspend-.*` are not renamed. A
+  rename is rejected when the new id already exists, or when a `requires`
+  expression uses the unit and the new id is not a Python identifier.
 - **Hover** on a unit reference to show the id and `summary` of the unit it
   points to. For a regular expression, the hover lists up to 10 matching
   units.

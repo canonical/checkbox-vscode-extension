@@ -13,6 +13,7 @@ import {
   CompletionItem,
   CompletionItemKind,
   createConnection,
+  ErrorCodes,
   Hover,
   Diagnostic,
   DiagnosticSeverity,
@@ -21,8 +22,11 @@ import {
   MarkupKind,
   Position,
   ProposedFeatures,
+  ResponseError,
   TextDocuments,
   TextDocumentSyncKind,
+  TextEdit,
+  WorkspaceEdit,
 } from "vscode-languageserver/node";
 import { TextDocument } from "vscode-languageserver-textdocument";
 import { completionCandidates, completionContext, keyCandidates, keyCompletionContext } from "./completion";
@@ -31,6 +35,7 @@ import { hoverMarkdown, resourceKeyMarkdown } from "./hover";
 import { findManifestReferences, findReferences, manifestKeysAt, targetsAt } from "./usages";
 import { WorkspaceIndex } from "./index";
 import { unitFormat } from "./namespace";
+import { renameEdits, renameTargetAt } from "./rename";
 import { resolve } from "./resolve";
 import { RawScriptAnalysis, resourceKeys, resourcePythonScripts, scriptAnalysis } from "./resourceKeys";
 import { fileDiagnostics, indexRoots, isManagePy } from "./workspace";
@@ -205,6 +210,7 @@ connection.onInitialize((params) => {
       definitionProvider: true,
       hoverProvider: true,
       referencesProvider: true,
+      renameProvider: { prepareProvider: true },
       completionProvider: { triggerCharacters: [".", "{"] },
       codeActionProvider: { codeActionKinds: [CodeActionKind.QuickFix] },
     },
@@ -384,6 +390,56 @@ connection.onReferences(({ textDocument, position, context }) => {
   }
   const targets = targetsAt(index, entry, doc.offsetAt(position));
   return targets ? toLocations(findReferences(index, targets, context.includeDeclaration)) : null;
+});
+
+function renameTarget(uri: string, position: Position) {
+  const doc = documents.get(uri);
+  const file = toPath(uri);
+  const entry = file ? index.files.get(file) : undefined;
+  if (!doc || !entry) {
+    return new ResponseError(ErrorCodes.InvalidRequest, "Not a Checkbox unit file");
+  }
+  const target = renameTargetAt(index, entry, doc.offsetAt(position));
+  return typeof target === "string" ? new ResponseError(ErrorCodes.InvalidRequest, target) : { doc, target };
+}
+
+connection.onPrepareRename(({ textDocument, position }) => {
+  const found = renameTarget(textDocument.uri, position);
+  if (found instanceof ResponseError) {
+    return found;
+  }
+  const { doc, target } = found;
+  return {
+    range: {
+      start: doc.positionAt(target.span.start),
+      end: doc.positionAt(target.span.end),
+    },
+    placeholder: target.definition.unit.partialId!,
+  };
+});
+
+connection.onRenameRequest(({ textDocument, position, newName }) => {
+  const found = renameTarget(textDocument.uri, position);
+  if (found instanceof ResponseError) {
+    return found;
+  }
+  const edits = renameEdits(index, found.target.definition, newName);
+  if (typeof edits === "string") {
+    return new ResponseError(ErrorCodes.InvalidRequest, edits);
+  }
+  const changes: WorkspaceEdit["changes"] = {};
+  for (const edit of edits) {
+    const doc = textDocumentFor(edit.file);
+    if (doc) {
+      const uri = pathToFileURL(edit.file).href;
+      const range = {
+        start: doc.positionAt(edit.start),
+        end: doc.positionAt(edit.end),
+      };
+      (changes[uri] ??= []).push(TextEdit.replace(range, edit.newText));
+    }
+  }
+  return { changes };
 });
 
 connection.onCodeAction(({ textDocument, range, context }): CodeAction[] => {

@@ -2,14 +2,15 @@
 
 This repository is a VS Code extension (TypeScript) with a language server for
 [Checkbox](https://github.com/canonical/checkbox) unit files. The server
-provides go to definition, find all references, hover, completion and
-diagnostics for unit references.
+provides go to definition, find all references, rename, hover, completion
+and diagnostics for unit references.
 
 ## Layout
 
 - `src/client/extension.ts` starts the language client.
 - `src/server/server.ts` connects the LSP handlers: document sync, watched
-  files, diagnostics, definition, hover and completion.
+  files, diagnostics, definition, references, rename, hover, completion and
+  code actions.
 - `src/server/namespace.ts` finds where each provider declares its namespace,
   which go to definition on `imports` namespaces uses.
 - `WorkspaceIndex.manifestEntries` finds `manifest entry` units by resource
@@ -26,6 +27,12 @@ diagnostics for unit references.
   every regex pattern against every id is too slow. Manifest entries are
   handled separately (`manifestKeysAt`, `findManifestReferences`): they are
   used through `manifest.<key>` by resource key, not by unit id.
+- `src/server/rename.ts` renames a unit id. `renameTargetAt` refuses
+  templates, template instances (their id is not written as such), generated
+  ids and regex patterns. `renameEdits` edits only references whose written
+  text is the old id, partial or qualified (`idOffset`), so `imports` aliases
+  are left alone. Test plan entries with metacharacters are patterns
+  (`classifyPattern`) but are renamed when written as the id (`isLiteral`).
 - `src/server/hover.ts` builds the hover text (id and summary of each target).
 - `src/server/parsers/{pxu,yaml}.ts` parse unit records and keep the document
   offset of every field.

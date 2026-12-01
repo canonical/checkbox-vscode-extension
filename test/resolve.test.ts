@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { WorkspaceIndex } from "../src/server/index";
 import { completionCandidates, completionContext } from "../src/server/completion";
 import { hoverMarkdown } from "../src/server/hover";
+import { renameEdits, renameTargetAt } from "../src/server/rename";
 import { resolve } from "../src/server/resolve";
 import { findManifestReferences, findReferences, manifestKeysAt, targetsAt } from "../src/server/usages";
 import { fileDiagnostics } from "../src/server/workspace";
@@ -465,6 +466,159 @@ depends: plain
   assert.deepEqual(found(other, OTHER, OTHER.indexOf("id: tpl/") + 4), ["a:tpl/name"]);
   assert.deepEqual(found(entry, units, units.indexOf("id: tp\n") + 4), ["a:tp"]);
   assert.equal(targetsAt(index, entry, units.indexOf("include:")), undefined);
+});
+
+test("rename a unit id and its references across providers", () => {
+  const units = `
+unit: test plan
+id: tp
+include:
+  plain certification-status=blocker
+  pl.*
+  after-suspend-res
+nested_part: tp
+
+id: j
+plugin: shell
+depends: plain ns::plain
+imports: from ns import res as r
+requires: r.x == 1 and res.y == 2
+`;
+  const { index, entry } = makeIndex(units);
+  index.setProvider("/z/manage.py", 'setup(name="zz:z")');
+  index.updateFile("/z/units/z.yaml", "id: z\nplugin: shell\ndepends:\n  - ns::plain\n  - plain\n");
+  const other = index.files.get("/q/units/other.pxu")!;
+  const rename = (from: typeof entry, offset: number, newName: string) => {
+    const target = renameTargetAt(index, from, offset);
+    assert.ok(typeof target !== "string", String(target));
+    const edits = renameEdits(index, target.definition, newName);
+    if (typeof edits === "string") {
+      return edits;
+    }
+    const result = new Map<string, string>();
+    for (const edit of edits.sort((a, b) => b.start - a.start)) {
+      const text = result.get(edit.file) ?? index.files.get(edit.file)!.text;
+      result.set(edit.file, text.slice(0, edit.start) + edit.newText + text.slice(edit.end));
+    }
+    return result;
+  };
+  // From a reference; partial and qualified forms are kept, patterns and other namespaces are not touched
+  const fromRef = rename(entry, units.indexOf("ns::plain") + 5, "ns::renamed") as Map<string, string>;
+  assert.match(fromRef.get("/q/units/other.pxu")!, /\nid: renamed\n/);
+  assert.match(fromRef.get(entry.file)!, /\n  renamed certification-status=blocker\n  pl\.\*\n/);
+  assert.match(fromRef.get(entry.file)!, /depends: renamed ns::renamed\n/);
+  assert.equal(fromRef.get("/z/units/z.yaml"), "id: z\nplugin: shell\ndepends:\n  - ns::renamed\n  - plain\n");
+  // A resource: requires names and imports change, import aliases don't
+  const res = rename(other, OTHER.indexOf("id: res") + 4, "res2") as Map<string, string>;
+  assert.match(res.get(entry.file)!, /imports: from ns import res2 as r\nrequires: r\.x == 1 and res2\.y == 2/);
+  assert.match(res.get("/q/units/other.pxu")!, /template-resource: res2\n/);
+  assert.equal(
+    rename(other, OTHER.indexOf("id: res") + 4, "res-2"),
+    "'res-2' can't be used in requires: resource names must be Python identifiers",
+  );
+  assert.equal(rename(other, OTHER.indexOf("id: res") + 4, "plain"), "A unit with id 'ns::plain' already exists");
+  // Explicit after-suspend references follow the job
+  const suspended = `
+id: sus
+plugin: shell
+flags: also-after-suspend
+
+id: k
+plugin: shell
+depends: after-suspend-sus
+`;
+  const sus = makeIndex(suspended, "/p/units/s.pxu");
+  const target = renameTargetAt(sus.index, sus.entry, suspended.indexOf("id: sus") + 4);
+  assert.ok(typeof target !== "string");
+  const edits = renameEdits(sus.index, target.definition, "woke");
+  assert.ok(typeof edits !== "string");
+  assert.deepEqual(edits.map((e) => `${suspended.slice(e.start, e.end)}>${e.newText}`).sort(), [
+    "after-suspend-sus>after-suspend-woke",
+    "sus>woke",
+  ]);
+});
+
+test("rename ids with regex metacharacters written as they are in test plans", () => {
+  const units = `
+id: log.txt
+plugin: shell
+
+unit: test plan
+id: tp
+include:
+  log.txt
+  ns::log.txt
+  log..xt
+`;
+  const { index, entry } = makeIndex(units);
+  const target = renameTargetAt(index, entry, units.indexOf("  ns::log.txt") + 8);
+  assert.ok(typeof target !== "string");
+  const edits = renameEdits(index, target.definition, "out.txt");
+  assert.ok(typeof edits !== "string");
+  const lines = edits.map((e) => units.slice(units.lastIndexOf("\n", e.start) + 1, units.indexOf("\n", e.end)));
+  assert.deepEqual(lines.sort(), ["  log.txt", "  ns::log.txt", "id: log.txt"]);
+  assert.equal(
+    renameTargetAt(index, entry, units.indexOf("log..xt") + 1),
+    "Regular expression patterns can't be renamed",
+  );
+});
+
+test("rename refuses templates, instances, generated ids and patterns", () => {
+  const units = `
+unit: test plan
+id: tp
+include:
+  pl.*
+  tpl/name
+depends: sibling
+`;
+  const { index, entry } = makeIndex(units);
+  const other = index.files.get("/q/units/other.pxu")!;
+  const why = (from: typeof entry, offset: number) => renameTargetAt(index, from, offset);
+  assert.equal(why(entry, units.indexOf("pl.*") + 1), "Regular expression patterns can't be renamed");
+  assert.equal(why(entry, units.indexOf("tpl/name") + 1), "Templates can't be renamed yet");
+  assert.equal(why(other, OTHER.indexOf("id: tpl/") + 4), "Templates can't be renamed yet");
+  assert.equal(
+    why(other, OTHER.indexOf('"sibling"') + 2),
+    "Generated ids can't be renamed: rename the job that defines them",
+  );
+  const yaml = `unit: parametric template
+id: param_{value}
+plugin: shell
+parameters:
+  - value: A
+---
+unit: test plan
+id: tp
+include:
+  - param_A
+`;
+  const param = makeIndex(yaml, "/p/units/param.yaml");
+  const at = (text: string) => renameTargetAt(param.index, param.entry, yaml.indexOf(text) + 2);
+  assert.equal(at("param_{"), "Templates can't be renamed yet");
+  assert.equal(at("param_A\n"), "Template instances can't be renamed yet");
+});
+
+test("rename a manifest entry renames its resource key", () => {
+  const units = `
+id: j
+plugin: shell
+imports: from com.canonical.plainbox import manifest
+requires: manifest.has_x == 'True'
+
+unit: manifest entry
+id: has_x
+_name: X
+`;
+  const { index, entry } = makeIndex(units);
+  const target = renameTargetAt(index, entry, units.indexOf("id: has_x") + 5);
+  assert.ok(typeof target !== "string");
+  const edits = renameEdits(index, target.definition, "has_y");
+  assert.ok(typeof edits !== "string");
+  assert.deepEqual(edits.map((e) => units.slice(e.start, e.end) + ">" + e.newText).sort(), [
+    "has_x>has_y",
+    "has_x>has_y",
+  ]);
 });
 
 test("exclude completion lists units included by the plan and its nested parts", () => {

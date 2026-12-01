@@ -7,6 +7,7 @@ First release.
 - Go to definition, hover and find all references for unit ids,
   `imports` namespaces and manifest entries.
 - Diagnostics for invalid unit references.
+- Rename symbol for unit ids (templates are not supported yet).
 - Completion in test plan `include`, `exclude`, `bootstrap_include` and
   `nested_part`, and in template `template-resource`.
 - Warning and quick fix for environment variables missing from `environ`.

@@ -119,7 +119,7 @@ export interface UnitInfo {
 /** The resource job that exposes manifest entries by their resource key. */
 export const MANIFEST_RESOURCE = `${PLAINBOX_NAMESPACE}::manifest`;
 
-const SUSPEND_FLAGS: [string, string][] = [
+export const SUSPEND_FLAGS: [string, string][] = [
   ["also-after-suspend", "after-suspend"],
   ["also-after-suspend-manual", "after-suspend-manual"],
 ];
