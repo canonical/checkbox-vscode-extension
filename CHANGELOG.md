@@ -17,4 +17,6 @@ First release.
   splits them at `or` / `and`.
 - Warning and quick fix for environment variables missing from `environ`.
 - Resource keys (`res.key`, template placeholders): completion, hover, go to
-  definition and a warning for keys the resource never prints.
+  definition and a warning for keys the resource never prints. Python
+  resource scripts that print dict records (`graphics_card`) give their
+  literal keys.

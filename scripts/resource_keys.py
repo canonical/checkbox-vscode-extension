@@ -48,8 +48,10 @@ EXIT_CALLS = {"exit", "sys.exit", "SystemExit", "raise"}
 class Dyn:
     """A part of printed text that is not known statically."""
 
-    def __init__(self, node):
+    def __init__(self, node, loops=()):
         self.node = node
+        # Loop bindings in effect where the part is printed
+        self.loops = list(loops)
 
 
 def dotted(node):
@@ -339,6 +341,49 @@ def call_strings(node, scope, mode, depth):
     return None
 
 
+def partial_keys(node, scope, depth=0):
+    """
+    Literal keys that the dict `node` is known to have, possibly not all:
+    name["key"] = ..., name.setdefault("key"), {"key": ...} and dict(key=...).
+    """
+    if node is None or scope is None or depth > MAX_DEPTH:
+        return []
+    depth += 1
+    if isinstance(node, ast.Call):
+        name = dotted(node.func)
+        if name in ("sorted", "reversed", "list", "tuple", "set"):
+            return (
+                partial_keys(node.args[0], scope, depth) if node.args else []
+            )
+        if name in ("dict", "OrderedDict", "collections.OrderedDict"):
+            pairs = [(kw.arg, kw) for kw in node.keywords if kw.arg]
+            for arg in node.args[:1]:
+                pairs += partial_keys(arg, scope, depth)
+            return pairs
+        if (
+            isinstance(node.func, ast.Attribute)
+            and node.func.attr in ("keys", "items", "copy")
+            and not node.args
+        ):
+            return partial_keys(node.func.value, scope, depth)
+        return []
+    if isinstance(node, ast.Dict):
+        return [
+            (str_const(k), k)
+            for k in node.keys
+            if k is not None and str_const(k) is not None
+        ]
+    if isinstance(node, ast.Name):
+        found = scope.lookup(node.id)
+        if not found:
+            return []
+        pairs = [(k, n) for k, n in found.items.get(node.id, []) if k]
+        for value in found.values.get(node.id, []):
+            pairs += partial_keys(value, found, depth)
+        return pairs
+    return []
+
+
 def loop_strings(iterable, scope, position, depth=0):
     """Strings bound to a for target (`position` in a tuple target)."""
     if position is None:
@@ -375,6 +420,9 @@ class Analyzer(ast.NodeVisitor):
 
     # Name resolution ---------------------------------------------------
 
+    def dyn(self, node):
+        return Dyn(node, self.loops)
+
     def loop_binding(self, name):
         for target, iterable, scope in reversed(self.loops):
             names = (
@@ -406,6 +454,35 @@ class Analyzer(ast.NodeVisitor):
 
     # Text templates ----------------------------------------------------
 
+    def partial_names(self, node):
+        """Keys a loop variable over a dict's keys is known to take."""
+        if not isinstance(node, ast.Name):
+            return []
+        binding = self.loop_binding(node.id)
+        if not binding:
+            return []
+        iterable, scope, position = binding
+        is_items = (
+            isinstance(iterable, ast.Call)
+            and isinstance(iterable.func, ast.Attribute)
+            and iterable.func.attr == "items"
+        )
+        if position is None or (position == 0 and is_items):
+            return partial_keys(iterable, scope)
+        return []
+
+    def assigned_comprehension(self, node):
+        """The comprehension a local name is assigned once, if any."""
+        if not isinstance(node, ast.Name) or self.scope is None:
+            return None
+        found = self.scope.lookup(node.id)
+        values = found.values.get(node.id, []) if found else []
+        if len(values) == 1 and isinstance(
+            values[0], (ast.GeneratorExp, ast.ListComp)
+        ):
+            return values[0]
+        return None
+
     def template(self, node):
         """Printed text as a list of str and Dyn parts."""
         constant = str_const(node)
@@ -415,7 +492,7 @@ class Analyzer(ast.NodeVisitor):
             parts = []
             for value in node.values:
                 if isinstance(value, ast.FormattedValue):
-                    parts.append(Dyn(value.value))
+                    parts.append(self.dyn(value.value))
                 else:
                     parts.extend(self.template(value))
             return parts
@@ -436,13 +513,14 @@ class Analyzer(ast.NodeVisitor):
                 return self.brace(base, node.func.value, node)
             if base is not None and node.func.attr == "join" and node.args:
                 arg = node.args[0]
+                arg = self.assigned_comprehension(arg) or arg
                 if isinstance(arg, (ast.GeneratorExp, ast.ListComp)):
                     return self.comprehension(arg, base)
         if isinstance(node, ast.Name):
             pairs = self.names_for(node)
             if pairs and len(pairs) == 1:
                 return [pairs[0]]
-        return [Dyn(node)]
+        return [self.dyn(node)]
 
     def comprehension(self, comp, sep):
         pushed = 0
@@ -468,7 +546,7 @@ class Analyzer(ast.NodeVisitor):
                     j += 1
                 arg = args[index] if index < len(args) else None
                 index += 1
-                parts.append(Dyn(arg))
+                parts.append(self.dyn(arg))
                 i = j + 1
             else:
                 j = fmt.find("%", i)
@@ -483,7 +561,7 @@ class Analyzer(ast.NodeVisitor):
         try:
             parsed = list(string.Formatter().parse(fmt))
         except ValueError:
-            return [Dyn(call)]
+            return [self.dyn(call)]
         for literal, field, _, _ in parsed:
             if literal:
                 parts.append((literal, node))
@@ -502,7 +580,7 @@ class Analyzer(ast.NodeVisitor):
                 arg = next(
                     (kw.value for kw in call.keywords if kw.arg == name), None
                 )
-            parts.append(Dyn(arg))
+            parts.append(self.dyn(arg))
         return parts
 
     # Keys --------------------------------------------------------------
@@ -566,11 +644,18 @@ class Analyzer(ast.NodeVisitor):
             # Never an identifier: requires can't reference it
             return
         if len(dyn) == 1 and not literal.strip():
-            pairs = self.names_for(dyn[0].node) if dyn[0].node else None
-            if pairs:
-                for name, node in pairs:
+            outer, self.loops = self.loops, dyn[0].loops
+            try:
+                pairs = self.names_for(dyn[0].node) if dyn[0].node else None
+                if pairs:
+                    for name, node in pairs:
+                        self.add(name.strip(), node)
+                    return
+                # Not every key is known, but the literal ones are printed
+                for name, node in self.partial_names(dyn[0].node):
                     self.add(name.strip(), node)
-                return
+            finally:
+                self.loops = outer
         self.incomplete(self.current)
 
     def add(self, name, node):
@@ -674,7 +759,7 @@ class Analyzer(ast.NodeVisitor):
         sep = keywords.get("sep")
         sep_part = (str_const(sep), sep) if sep is not None else (" ", None)
         if sep_part[0] is None:
-            sep_part = Dyn(sep)
+            sep_part = self.dyn(sep)
         parts = []
         for i, arg in enumerate(node.args):
             if i:

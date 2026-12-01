@@ -72,7 +72,9 @@ A VS Code extension with a language server for Checkbox unit files: PXU
   - **Hover**: the resource, where the key is printed and how often it is
     used.
   - **Go to definition**: the `echo` or `print` that writes the key, in the
-    job command or in a provider `bin/` script.
+    job command or in a provider `bin/` script. This includes placeholders
+    in a template `id`, such as `{product_slug}` in
+    `audio/{index}_playback_hdmi_{product_slug}`.
   - **Warning**: a key the resource never prints, for example
     `uname.relase`. It is only reported when every key the resource prints
     is known.
@@ -82,7 +84,10 @@ A VS Code extension with a language server for Checkbox unit files: PXU
   redirected or piped. Commands that are provider `bin/` scripts are
   followed: shell scripts are read the same way, and Python scripts are read
   with `scripts/resource_keys.py`, which inspects `print()` calls with
-  Python's `ast` module (see the `checkbox.pythonPath` setting). Anything
+  Python's `ast` module (see the `checkbox.pythonPath` setting). When a
+  script prints every item of a dict (`for k in record.keys():
+  print(f"{k}: ...")`), the literal keys assigned to it
+  (`record["index"] = ...`) are listed. Anything
   else, such as a system command or a key built at runtime, makes the key
   list partly known. The `manifest` resource uses the manifest entry keys.
 - **Find all references** (Shift+F12, or Shift+Alt+F12 for the side panel) on

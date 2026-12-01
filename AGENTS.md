@@ -96,5 +96,7 @@ CHECKBOX_PYTHON=../checkbox/checkbox-ng/venv/bin/python REQUIRE_PARITY=1 npm tes
   every command is understood and every script analysed completely. Usage
   never makes a set complete. The unknown-key warning and hiding usage-only
   completions rely on it, so when unsure, mark the set incomplete.
+  Keys of a printed dict found from `record["key"] = ...` assignments are
+  only a subset of the keys at runtime, so they never make a set complete.
 - Do not add runtime dependencies without need. The tests use `node:test`.
 - Format `scripts/*.py` with `black --line-length 79`.

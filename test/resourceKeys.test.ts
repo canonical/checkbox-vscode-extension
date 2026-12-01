@@ -98,6 +98,34 @@ test("the Python helper finds printed keys without running scripts", { skip: ski
   assert.equal(result[dynamic].complete, false);
 });
 
+test("the Python helper finds literal keys of printed dict records", { skip: skipWithoutPython }, () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rk-"));
+  after(() => fs.rmSync(dir, { recursive: true }));
+  const script = path.join(dir, "records.py");
+  fs.writeFileSync(
+    script,
+    [
+      "def main(devices):",
+      "    for index, record in enumerate(devices, 1):",
+      "        record['index'] = index",
+      "        record.setdefault('driver', 'unknown')",
+      "    for record in devices:",
+      "        items = [f'{k}: {record[k]}' for k in sorted(record.keys())]",
+      "        print('\\n'.join(items))",
+      "",
+    ].join("\n"),
+  );
+  const result = JSON.parse(execFileSync("python3", [HELPER], { input: JSON.stringify([script]) }).toString());
+  const text = fs.readFileSync(script, "utf8");
+  const analysis = scriptAnalysis(text, result[script]);
+  assert.deepEqual(
+    analysis.keys.map((k) => text.slice(k.start, k.end)),
+    ["index", "driver"],
+  );
+  // Records also hold keys set elsewhere (here: by the caller)
+  assert.equal(analysis.complete, false);
+});
+
 function provider(units: string, bin: Record<string, string>) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "rk-provider-"));
   fs.mkdirSync(path.join(root, "units"));
