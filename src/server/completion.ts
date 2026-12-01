@@ -32,7 +32,7 @@ export interface CompletionContext {
 
 export interface Candidate {
   label: string;
-  kind: "job" | "template" | "test plan" | "import" | "function";
+  kind: "job" | "template" | "test plan" | "import";
   summary?: string;
 }
 
@@ -242,8 +242,6 @@ export function keyCandidates(index: WorkspaceIndex, context: KeyCompletion): Ke
     .filter((candidate) => candidate.printed || !complete);
 }
 
-/** Functions a resource expression may call (ResourceNodeVisitor). */
-const RESOURCE_FUNCTIONS = ["len", "bool", "int", "float"];
 const RESOURCE_FIELDS = ["requires", "template-filter"];
 
 export interface NameCompletion {
@@ -285,8 +283,9 @@ function inString(value: string): boolean {
 
 /**
  * Names a resource expression can use (ResourceExpression): aliases from
- * the imports, resource jobs of the implicit namespace by partial id, and
- * the allowed functions.
+ * the imports and resource jobs of the implicit namespace by partial id.
+ * The allowed functions (len, bool, int, float) are not offered: plainbox
+ * does not look at their arguments, so they cannot test resource values.
  */
 export function nameCandidates(index: WorkspaceIndex, unit: UnitInfo, context: NameCompletion): Candidate[] {
   const scope = unit.resourceScopes?.[context.field];
@@ -310,11 +309,6 @@ export function nameCandidates(index: WorkspaceIndex, unit: UnitInfo, context: N
     const def = index.definitions(id).find((d) => satisfies("resource", d));
     if (def) {
       candidates.set(partial, { label: partial, kind: "job", summary: def.summary ?? id });
-    }
-  }
-  for (const name of RESOURCE_FUNCTIONS) {
-    if (!candidates.has(name)) {
-      candidates.set(name, { label: name, kind: "function", summary: "built-in function" });
     }
   }
   return [...candidates.values()];

@@ -81,6 +81,14 @@ CHECKBOX_PYTHON=../checkbox/checkbox-ng/venv/bin/python REQUIRE_PARITY=1 npm tes
 - `extractUnits` expands parametric templates into job instances, mirroring
   `ParametricTemplateUnit.instantiate_jobs`. Instances share lines with the
   template, so lookups by offset must consider every unit at that offset.
+- `resourceExpression.ts` mirrors `ResourceExpression`: a Python
+  expression parser (`ast.parse`), a visitor with the
+  `ResourceNodeVisitor` whitelist (it does not recurse into calls, into
+  attributes of non-names or into rejected nodes), the no-resource check
+  and the `" or "`/`" and "` split of `evaluate`. Lines that crash plainbox
+  (calls on non-names) are not reported. When changing it, compare the
+  verdicts with plainbox on fuzzed expressions; statements (`;`, `=`) may
+  differ in kind (syntax error versus code not allowed) only.
 - `environ.ts` is an extension-only lint with no plainbox counterpart. Keep
   its shell scan lenient: when unsure whether a name is assigned, do not
   report it.

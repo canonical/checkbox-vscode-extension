@@ -64,8 +64,7 @@ A VS Code extension with a language server for Checkbox unit files: PXU
     such as `manifest`;
   - resource jobs of the unit's namespace by partial id (for
     `template-filter`, the namespace of `template-resource`); jobs from other
-    namespaces must be imported first;
-  - the functions an expression may call: `len`, `bool`, `int` and `float`.
+    namespaces must be imported first.
 - **Resource keys** (`res.key` in `requires` and `template-filter`, and
   `{key}` or `{{ key }}` placeholders in templates):
   - **Completion** after `res.` or `{`: the keys the resource job prints,
@@ -121,6 +120,23 @@ A VS Code extension with a language server for Checkbox unit files: PXU
     `setup_include` or `bootstrap_include` entry that is not automated.
   - **Error**: a syntax error that hides references, such as a malformed
     `imports` line or include line, or an invalid regular expression.
+  - **Error**: a `requires` or `template-filter` line that plainbox rejects:
+    - a Python syntax error, such as an unterminated string or `=` instead
+      of `==`;
+    - code that plainbox does not allow: unary `not` (use `not in`, `!=` or
+      `is not`), arithmetic and bitwise operators including unary `-`,
+      subscripts, calls to functions other than `len`, `bool`, `int` and
+      `float`, conditional expressions, sets, dicts, comprehensions,
+      f-strings, lambdas and `:=`;
+    - a line that references no resource, such as `1 == 1`, or
+      `int(cpuinfo.count) > 1` (plainbox ignores the arguments of calls);
+    - a line without parentheses that plainbox cannot evaluate: it splits
+      the line at the last ` or ` (else ` and `), even inside a string such
+      as `package.name == 'a or b'`.
+
+    Template `requires` are checked as rendered: placeholders are treated
+    as names. Expressions that crash plainbox, such as method calls, are
+    not reported.
   - **Warning**: an include pattern that matches no unit.
 - **Environment diagnostics** (warning): a variable that a job's `command`
   expands (`$NAME` or `${NAME...}`) but that is not listed in `environ`.

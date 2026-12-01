@@ -8,6 +8,7 @@
 import { Field, ListItem, RawUnit, stringValue, trimmedLine, ValueLine } from "./model";
 import { PLAINBOX_NAMESPACE, qualify } from "./namespace";
 import { undeclaredEnviron } from "./environ";
+import { checkResourceExpression } from "./resourceExpression";
 import { shellOutput, ShellOutput } from "./shellOutput";
 import {
   classifyPattern,
@@ -412,6 +413,7 @@ class Extractor {
       },
     };
     for (const line of lineField(this.fields.get(name))) {
+      this.checkExpression(name, line);
       for (const alias of resourceNames(line)) {
         const imported = imports.find((stmt) => stmt.alias === alias.text);
         const target = imported
@@ -426,6 +428,34 @@ class Extractor {
           }
         }
       }
+    }
+  }
+
+  /**
+   * Reports what plainbox rejects in a resource expression. Template
+   * "requires" are rendered first: placeholders are masked as a name of
+   * the same length, and syntax errors are not reported on such lines.
+   */
+  private checkExpression(name: string, line: ValueLine) {
+    const lead = line.text.length - line.text.trimStart().length;
+    let text = line.text.trim();
+    const original = text;
+    if (name === "requires" && isTemplate(this.info.kind)) {
+      if (this.info.templateEngine === "jinja2") {
+        if (text.includes("{%")) {
+          return;
+        }
+        text = text.replace(/\{\{.*?\}\}/g, (m) => "_".repeat(m.length)).replace(/\{#.*?#\}/g, (m) => " ".repeat(m.length));
+      } else {
+        text = text.replace(/\{\{|\}\}|\{[^{}]*\}/g, (m) => (m === "{{" ? "{ " : m === "}}" ? " }" : "_".repeat(m.length)));
+      }
+    }
+    const { verdict, problems } = checkResourceExpression(text, name);
+    if (verdict === "syntax" && text !== original) {
+      return;
+    }
+    for (const problem of problems) {
+      this.problem(problem.message, line.offset + lead + problem.start, line.offset + lead + problem.end);
     }
   }
 

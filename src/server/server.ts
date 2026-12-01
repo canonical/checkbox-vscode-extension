@@ -348,7 +348,6 @@ const COMPLETION_KIND = {
   template: CompletionItemKind.Class,
   "test plan": CompletionItemKind.Module,
   import: CompletionItemKind.Reference,
-  function: CompletionItemKind.Keyword,
 };
 
 connection.onCompletion(({ textDocument, position }): CompletionItem[] => {
@@ -379,7 +378,7 @@ connection.onCompletion(({ textDocument, position }): CompletionItem[] => {
       label: candidate.label,
       kind: COMPLETION_KIND[candidate.kind],
       detail: candidate.summary,
-      sortText: `${["import", "job"].indexOf(candidate.kind) + 1 || 3}${candidate.label}`,
+      sortText: `${["import", "job"].indexOf(candidate.kind)}${candidate.label}`,
       textEdit: { range, newText: candidate.label },
     }));
   }

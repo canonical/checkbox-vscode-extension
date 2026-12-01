@@ -11,6 +11,10 @@ First release.
 - Completion in test plan `include`, `exclude`, `bootstrap_include` and
   `nested_part`, in template `template-resource`, and of resource names in
   `requires` and `template-filter`.
+- Errors for `requires` and `template-filter` lines that plainbox rejects:
+  syntax errors, disallowed code (unary `not`, arithmetic, subscripts,
+  calls, ...), lines without resources and lines that fail when plainbox
+  splits them at `or` / `and`.
 - Warning and quick fix for environment variables missing from `environ`.
 - Resource keys (`res.key`, template placeholders): completion, hover, go to
   definition and a warning for keys the resource never prints.

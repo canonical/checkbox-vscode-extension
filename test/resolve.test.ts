@@ -333,6 +333,81 @@ parameters:
   assert.deepEqual(yaml.messages, ["B: Environment variable B is not declared in environ"]);
 });
 
+test("resource expressions rejected by plainbox are flagged", () => {
+  const { entry, messages } = makeIndex(`
+id: ops
+plugin: shell
+command: true
+requires:
+ res.a not in ('x-y', "not z") and res.b is not None and 1 < res.n <= 3
+ res.v > 1e-5 or res.w == 0x1e
+ not res.a == 'x' or res.b != 'not'
+ res.n + 1 > 2 and res.n > -1 and res.n ** 2 >= 4 and res.n // 2 != ~1
+ res.a | res.b
+ res.a[0] == 'x' and res.b.lower() == 'y'
+ foo(res.a) and len(res.b) > 1 and res.a in {'x'}
+ res.a == 'x' if res.b else 'y'
+ res.a == f'{res.c}'
+ res.a = 'x'
+ res.a == 'x
+ 1 == 1
+ len(res.a) > 1
+ res.a == 'p or q'
+ res.a == 'x' and res.b == 'p and q' or res.c == 'r'
+ (res.a == 'p or q')
+`);
+  assert.deepEqual(messages, [
+    "not: Unary 'not' is not supported in requires; use 'not in', '!=' or 'is not' instead",
+    "+: Operator '+' is not supported in requires",
+    "-: Unary operator '-' is not supported in requires",
+    "**: Operator '**' is not supported in requires",
+    "//: Operator '//' is not supported in requires",
+    "~: Unary operator '~' is not supported in requires",
+    "|: Operator '|' is not supported in requires",
+    "[0]: Subscripts are not supported in requires",
+    "foo: Function 'foo' is not supported in requires; only len, bool, int and float can be called",
+    "{'x'}: Sets are not supported in requires; use a list or a tuple",
+    "if: Conditional expressions are not supported in requires",
+    "f'{res.c}': f-strings are not supported in requires",
+    "=: Syntax error in requires: assignments are not supported, use '==' to compare",
+    "'x: Syntax error in requires: unterminated string literal",
+    "1 == 1: Expression in requires does not reference any resource",
+    "len(res.a) > 1: Expression in requires does not reference any resource",
+    `res.a == 'p: Without parentheses, plainbox evaluates this line by splitting it at the last 'or', and "res.a == 'p" fails: Syntax error in requires: unterminated string literal. Wrap the expression in parentheses`,
+    `res.a == 'x' and res.b == 'p: Without parentheses, plainbox evaluates this line by splitting it at the last 'and', and "res.a == 'x' and res.b == 'p" fails: Syntax error in requires: unterminated string literal. Wrap the expression in parentheses`,
+  ]);
+  assert.ok(entry.units[0].problems.every((p) => p.severity === "error"));
+
+  const template = makeIndex(`
+unit: template
+template-resource: res
+template-filter: res.a == 'x' and not res.b
+id: t_{a}
+plugin: shell
+command: true
+requires: res.n > {min} and res.a in {{'x'}}
+`);
+  assert.deepEqual(template.messages, [
+    "not: Unary 'not' is not supported in template-filter; use 'not in', '!=' or 'is not' instead",
+    "{{'x'}}: Sets are not supported in requires; use a list or a tuple",
+  ]);
+
+  // Placeholders are rendered before plainbox checks template requires
+  const jinja = makeIndex(`
+unit: template
+template-resource: res
+template-engine: jinja2
+id: j_{{ a }}
+plugin: shell
+command: true
+requires:
+ res.a == {{ a | lower }} and res.b == "{{ b }}" {# comment #}
+ {{ a }}.ready == 'yes'
+ {% if b %}res.b == 'x'{% endif %}
+`);
+  assert.deepEqual(jinja.messages, []);
+});
+
 test("quick fix declares environment variables in environ", () => {
   const apply = (text: string, format: "pxu" | "yaml", name: string, title = `Declare ${name} in environ`) => {
     const at = text.indexOf(`$${name}`) + 1;
@@ -420,7 +495,7 @@ parameters: [{"x": 1}]
   assert.equal(contextAt(text.lastIndexOf("|") - 1).context, undefined);
 });
 
-test("requires completion lists imports, resources of the namespace and functions", () => {
+test("requires completion lists imports, resources of the namespace", () => {
   const text = `id: j
 plugin: shell
 imports:
@@ -455,7 +530,7 @@ template-filter: |
   const typed = at(offsets[1])!;
   assert.deepEqual(typed.context, { field: "requires", prefix: "r", start: offsets[1] - 1 });
   assert.deepEqual(typed.labels.slice(0, 2), ["import:z", "import:res"]);
-  assert.ok(typed.labels.includes("job:sibling") && typed.labels.includes("function:len"));
+  assert.ok(typed.labels.includes("job:sibling") && !typed.labels.includes("function:len"));
   // Not a resource job, or not in the job's namespace without an import
   assert.ok(!typed.labels.includes("job:plain") && !typed.labels.includes("job:zother"));
   // A new YAML list element

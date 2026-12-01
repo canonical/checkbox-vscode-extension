@@ -33,3 +33,19 @@ test("no false positives on repository providers", { skip: skipWithoutRepo }, ()
   }
   assert.deepEqual(problems, []);
 });
+
+test("resource expressions of repository providers are valid", { skip: skipWithoutRepo }, () => {
+  const index = new WorkspaceIndex();
+  indexRoots(index, [ROOT]);
+  const problems: string[] = [];
+  for (const entry of index.files.values()) {
+    for (const unit of entry.units) {
+      for (const problem of unit.problems) {
+        if (/ in (requires|template-filter)|plainbox evaluates/.test(problem.message)) {
+          problems.push(`${path.relative(ROOT, entry.file)}: ${problem.message}`);
+        }
+      }
+    }
+  }
+  assert.deepEqual(problems, []);
+});
