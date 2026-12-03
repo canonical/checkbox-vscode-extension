@@ -66,6 +66,20 @@ export function isManagePy(file: string): boolean {
 }
 
 /** Index all providers and unit files found under the given roots. */
+/**
+ * Interpreter used when `checkbox.pythonPath` is empty: the venv that
+ * `just setup` creates at the Checkbox root, else python3 on PATH.
+ */
+export function defaultPythonPath(roots: string[]): string {
+  for (const root of roots) {
+    const venv = path.join(root, ".venv", "bin", "python3");
+    if (fs.existsSync(venv)) {
+      return venv;
+    }
+  }
+  return "python3";
+}
+
 export function indexRoots(index: WorkspaceIndex, roots: string[]) {
   const files = roots.flatMap(listFiles);
   for (const file of files.filter(isManagePy)) {

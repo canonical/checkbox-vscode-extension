@@ -57,6 +57,13 @@ and diagnostics for unit references.
 - `scripts/resource_keys.py` is the stdlib-only Python AST helper. The server
   runs it on the Python scripts of resource jobs (`analyseScripts`) and again
   when a `bin/` file changes. `--explain` shows why a script is incomplete.
+- `scripts/validate_units.py` is a persistent plainbox worker (JSON lines on
+  stdin/stdout, client in `validator.ts`). It loads every provider of the
+  index (`WorkspaceIndex.managePys()`, never a `manage.py` glob: build and
+  snap copies give duplicate ids), swaps in unsaved buffers and runs
+  `unit.check(live=True)`. `validation.ts` maps issues to fields by name
+  (YAML origins only point at the unit) and drops plainbox errors that the
+  extension already reports. `dump_units.py` shares its `load_provider`.
 
 ## Commands
 

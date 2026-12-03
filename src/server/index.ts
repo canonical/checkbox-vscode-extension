@@ -131,6 +131,11 @@ export class WorkspaceIndex {
     return false;
   }
 
+  /** The manage.py of every provider. */
+  managePys(): string[] {
+    return [...this.providers.keys()].map((root) => path.join(root, "manage.py"));
+  }
+
   /** Manifest entry units exposing the given manifest resource attribute. */
   manifestEntries(key: string): { file: string; start: number; end: number }[] {
     return this.manifestUnits(key).map(({ file, unit }) => ({ file, start: unit.idStart, end: unit.idEnd }));

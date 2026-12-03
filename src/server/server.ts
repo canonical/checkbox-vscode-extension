@@ -45,7 +45,11 @@ import { unitFormat } from "./namespace";
 import { renameEdits, renameTargetAt } from "./rename";
 import { resolve } from "./resolve";
 import { RawScriptAnalysis, resourceKeys, resourcePythonScripts, scriptAnalysis } from "./resourceKeys";
-import { fileDiagnostics, indexRoots, isManagePy } from "./workspace";
+import { parsePxu } from "./parsers/pxu";
+import { parseYaml } from "./parsers/yaml";
+import { ValidationIssue, validationDiagnostics } from "./validation";
+import { VALIDATOR, Validator } from "./validator";
+import { defaultPythonPath, fileDiagnostics, indexRoots, isManagePy } from "./workspace";
 
 const connection = createConnection(ProposedFeatures.all);
 const documents = new TextDocuments(TextDocument);
@@ -58,6 +62,14 @@ const HELPER = path.join(__dirname, "..", "..", "..", "scripts", "resource_keys.
 const HELPER_TIMEOUT_MS = 120_000;
 /** Scripts given to the helper (not retried until they change). */
 let attempted = new Set<string>();
+
+/** plainbox validation (scripts/validate_units.py); undefined when disabled. */
+let validator: Validator | undefined;
+let validationIssues = new Map<string, ValidationIssue[]>();
+let validating = false;
+let revalidate = false;
+/** Files changed on disk since the last validation. */
+let reloadValidation = true;
 
 function toPath(uri: string): string | undefined {
   return uri.startsWith("file:") ? fileURLToPath(uri) : undefined;
@@ -160,11 +172,16 @@ async function reindex() {
       index.updateFile(file, doc.getText());
     }
   }
-  const python = config?.pythonPath || "python3";
+  const python = config?.pythonPath || defaultPythonPath(roots);
   if (python !== pythonPath) {
     pythonPath = python;
     attempted = new Set();
   }
+  // (Re)start validation, also after a failure
+  validator?.dispose();
+  validator = new Validator(pythonPath);
+  validationIssues = new Map();
+  reloadValidation = true;
   ready = true;
   schedulePublish();
 }
@@ -178,7 +195,11 @@ function schedulePublish() {
   publishTimer = setTimeout(publishAll, 200);
 }
 
-const SEVERITY = { error: DiagnosticSeverity.Error, warning: DiagnosticSeverity.Warning };
+const SEVERITY = {
+  error: DiagnosticSeverity.Error,
+  warning: DiagnosticSeverity.Warning,
+  information: DiagnosticSeverity.Information,
+};
 
 function publishAll() {
   if (!ready) {
@@ -186,18 +207,92 @@ function publishAll() {
   }
   // New resource jobs may run scripts not analysed yet
   void analyseScripts();
+  void validateOpenFiles();
+  publishDiagnostics();
+}
+
+function publishDiagnostics() {
   for (const doc of documents.all()) {
     const file = toPath(doc.uri);
     const entry = file ? index.files.get(file) : undefined;
-    const diagnostics: Diagnostic[] = entry
-      ? fileDiagnostics(index, entry).map((d) => ({
-          range: { start: doc.positionAt(d.start), end: doc.positionAt(d.end) },
-          message: d.message,
-          severity: SEVERITY[d.severity],
-          source: "checkbox",
-        }))
-      : [];
+    const diagnostics: Diagnostic[] = [];
+    if (file && entry) {
+      const own = fileDiagnostics(index, entry);
+      const range = (d: { start: number; end: number }) => ({
+        start: doc.positionAt(d.start),
+        end: doc.positionAt(d.end),
+      });
+      for (const d of own) {
+        diagnostics.push({ range: range(d), message: d.message, severity: SEVERITY[d.severity], source: "checkbox" });
+      }
+      const issues = validationIssues.get(file);
+      if (issues?.length) {
+        const text = doc.getText();
+        const parsed = unitFormat(file) === "yaml" ? parseYaml(text) : parsePxu(text);
+        for (const d of validationDiagnostics(text, parsed, issues, own)) {
+          diagnostics.push({
+            range: range(d),
+            message: d.message,
+            severity: SEVERITY[d.severity],
+            source: "manage.py validate",
+            code: d.code,
+          });
+        }
+      }
+    }
     connection.sendDiagnostics({ uri: doc.uri, diagnostics });
+  }
+}
+
+/** Runs plainbox validation on the open unit files, then publishes. */
+async function validateOpenFiles() {
+  const current = validator;
+  if (!current) {
+    return;
+  }
+  if (validating) {
+    revalidate = true;
+    return;
+  }
+  const target = index;
+  const open: Record<string, string> = {};
+  for (const doc of documents.all()) {
+    const file = toPath(doc.uri);
+    if (file && target.isUnitFile(file)) {
+      open[file] = doc.getText();
+    }
+  }
+  const files = Object.keys(open);
+  if (files.length === 0) {
+    return;
+  }
+  validating = true;
+  const reload = reloadValidation;
+  reloadValidation = false;
+  try {
+    const issues = await current.request({ providers: target.managePys(), documents: open, validate: files, reload });
+    if (current === validator) {
+      validationIssues = new Map(Object.entries(issues));
+      publishDiagnostics();
+    }
+  } catch (error) {
+    if (current === validator) {
+      validationIssues = new Map();
+      publishDiagnostics();
+      if (!current.alive) {
+        // Most likely plainbox cannot be imported: stop until reconfigured
+        validator = undefined;
+        connection.console.warn(`manage.py validate diagnostics disabled (${current.python} ${VALIDATOR}): ${error}`);
+      } else {
+        connection.console.warn(`manage.py validate failed: ${error}`);
+      }
+    }
+  } finally {
+    validating = false;
+    if (revalidate) {
+      revalidate = false;
+      void validateOpenFiles();
+    }
   }
 }
 
@@ -258,6 +353,7 @@ connection.onDidChangeWatchedFiles(({ changes }) => {
   if (!ready) {
     return;
   }
+  reloadValidation = true;
   for (const change of changes) {
     const file = toPath(change.uri);
     if (!file) {
@@ -513,6 +609,8 @@ connection.onDefinition(({ textDocument, position }) => {
     }),
   );
 });
+
+connection.onShutdown(() => validator?.dispose());
 
 documents.listen(connection);
 connection.listen();

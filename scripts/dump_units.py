@@ -15,13 +15,7 @@ import logging
 import os
 import sys
 
-from plainbox.impl.providers.embedded_providers import (
-    ManagePyProvider1PlugIn,
-)
-from plainbox.impl.providers import special
 from plainbox.impl.resource import ResourceProgram, parse_imports_stmt
-from plainbox.impl.secure.plugins import now
-from plainbox.impl.secure.providers.v1 import Provider1
 from plainbox.impl.session.state import SessionState
 from plainbox.impl.unit import all_units, get_array_field_qualify
 from plainbox.impl.unit.job import JobDefinition
@@ -31,6 +25,8 @@ from plainbox.impl.xparsers import (
     RePattern,
     Visitor,
 )
+
+from validate_units import load_provider
 
 logger = logging.getLogger("dump_units")
 
@@ -193,34 +189,11 @@ def dump_fields():
     return fields
 
 
-def _load_provider(manage_py):
-    # Built-in plainbox providers only call setup() under __main__, so take
-    # their definition from special.py but load the units from manage_py's
-    # directory: checkbox-ng may be installed elsewhere (not editable).
-    provider_dir = os.path.dirname(os.path.abspath(manage_py))
-    parent = os.path.dirname(provider_dir)
-    get_def = getattr(
-        special, "get_{}_def".format(os.path.basename(provider_dir)), None
-    )
-    if get_def and parent.endswith(
-        os.path.join("plainbox", "impl", "providers")
-    ):
-        definition = get_def()
-        definition.location = provider_dir
-        return Provider1.from_definition(definition, secure=False)
-    with open(manage_py, encoding="UTF-8") as stream:
-        text = stream.read()
-    plugin = ManagePyProvider1PlugIn(
-        manage_py, text, now(), validate=False, check=False
-    )
-    return plugin.plugin_object
-
-
 def main(argv):
     root = os.getcwd()
     providers = []
     for manage_py in argv:
-        provider = _load_provider(manage_py)
+        provider = load_provider(manage_py)
         units = [
             dump_unit(unit, root)
             for unit in provider.unit_list

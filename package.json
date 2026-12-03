@@ -51,7 +51,7 @@
         "checkbox.pythonPath": {
           "type": "string",
           "default": "",
-          "description": "Python 3 interpreter used to read the keys printed by Python resource scripts (no script is run). Defaults to python3 on PATH."
+          "description": "Python 3 interpreter used to read the keys printed by Python resource scripts (no script is run) and, when it can import checkbox-ng (plainbox), to show `manage.py validate` diagnostics. Defaults to .venv/bin/python3 in the workspace folder (the venv created by `just setup` in a Checkbox checkout), else python3 on PATH."
         }
       }
     }

@@ -158,6 +158,21 @@ A VS Code extension with a language server for Checkbox unit files: PXU
   name is appended in the existing style (space or comma separated, YAML
   flow or block list). Without `environ`, the field is added before
   `command`.
+- **`manage.py validate` diagnostics** while you type: plainbox checks every
+  unit of the open files (`unit.check`, as `manage.py validate` does) with
+  all workspace providers loaded together, so references to sibling
+  providers resolve. Severities map as error → Error, warning → Warning and
+  advice → Information; the diagnostic source is `manage.py validate` and
+  its code is the plainbox problem (`wrong`, `missing`, `deprecated`, ...).
+  Field issues are shown on the field's line, others on the reported line;
+  a file that plainbox cannot load gets one `syntax_error`. plainbox errors
+  that the extension already reports on the same field (for example an
+  unknown unit in `depends`) are dropped. This needs a
+  `checkbox.pythonPath` that can import checkbox-ng (plainbox); otherwise
+  these diagnostics are disabled and a warning is logged. The checker
+  (`scripts/validate_units.py`) is a long-running process: the first check
+  loads every provider (about a second), later checks only reload the
+  edited files.
 
 The extension indexes every provider in the workspace. A provider is a
 directory with a `manage.py`, and its units are the files under `units/` or
@@ -201,9 +216,13 @@ checkout in VS Code.
   another provider references. For example, units from the
   `com.canonical.plainbox` namespace live in a checkbox-ng checkout.
 - `checkbox.pythonPath` is the Python 3 interpreter that reads the keys
-  printed by Python resource scripts (default: `python3` on `PATH`). The
+  printed by Python resource scripts. By default it is
+  `.venv/bin/python3` in the workspace folder, the venv that `just setup`
+  creates in a Checkbox checkout, and otherwise `python3` on `PATH`. The
   scripts are parsed, never run, and only the standard library is needed.
-  Without Python, keys printed by Python scripts are unknown.
+  Without Python, keys printed by Python scripts are unknown. When this
+  interpreter can import plainbox (for example a venv with checkbox-ng
+  installed), it also runs the `manage.py validate` diagnostics.
 
 ## Tests
 
@@ -234,7 +253,10 @@ break parity are caught.
 
 ## Limitations
 
-- The extension checks references only. It does not validate other fields.
+- Without plainbox, the extension checks references only. With it, other
+  fields are checked by plainbox; unknown field names are not reported
+  (plainbox does not report them either). Advice, such as a missing
+  `template-summary`, cannot be hidden yet.
 - Diagnostics are published only for open files.
 - Matching ids to templates is a heuristic. It prefers missing an error over
   reporting a false one.
