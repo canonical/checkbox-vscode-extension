@@ -49,7 +49,7 @@ import { parsePxu } from "./parsers/pxu";
 import { parseYaml } from "./parsers/yaml";
 import { ValidationIssue, validationDiagnostics } from "./validation";
 import { VALIDATOR, Validator } from "./validator";
-import { defaultPythonPath, fileDiagnostics, indexRoots, isManagePy } from "./workspace";
+import { defaultPythonPath, fileDiagnostics, indexRoots, isManagePy, readText } from "./workspace";
 
 const connection = createConnection(ProposedFeatures.all);
 const documents = new TextDocuments(TextDocument);
@@ -82,16 +82,8 @@ function textDocumentFor(file: string): TextDocument | undefined {
   if (open) {
     return open;
   }
-  const text = index.files.get(file)?.text ?? readFile(file);
+  const text = index.files.get(file)?.text ?? readText(file);
   return text === undefined ? undefined : TextDocument.create(uri, "", 0, text);
-}
-
-function readFile(file: string): string | undefined {
-  try {
-    return fs.readFileSync(file, "utf8");
-  } catch {
-    return undefined;
-  }
 }
 
 /** Runs scripts/resource_keys.py on the given Python scripts. */
@@ -140,7 +132,7 @@ async function analyseScripts() {
     return;
   }
   for (const [file, raw] of Object.entries(results)) {
-    const text = readFile(file);
+    const text = readText(file);
     if (text !== undefined) {
       target.setScript(file, scriptAnalysis(text, raw));
     }
@@ -339,8 +331,9 @@ documents.onDidClose(({ document }) => {
   const file = toPath(document.uri);
   if (file && index.isUnitFile(file)) {
     // Drop unsaved changes
-    if (fs.existsSync(file)) {
-      index.updateFile(file, fs.readFileSync(file, "utf8"));
+    const text = readText(file);
+    if (text !== undefined) {
+      index.updateFile(file, text);
     } else {
       index.removeFile(file);
     }
@@ -359,21 +352,22 @@ connection.onDidChangeWatchedFiles(({ changes }) => {
     if (!file) {
       continue;
     }
-    const deleted = change.type === FileChangeType.Deleted || !fs.existsSync(file);
+    // A file may be gone by the time a create/change event arrives
+    const text = change.type === FileChangeType.Deleted ? undefined : readText(file);
     if (isManagePy(file)) {
-      if (deleted) {
+      if (text === undefined) {
         index.removeProvider(file);
       } else {
-        index.setProvider(file, fs.readFileSync(file, "utf8"));
+        index.setProvider(file, text);
       }
     } else if (index.binDirs(file).some((dir) => file.startsWith(dir + path.sep))) {
       index.setScript(file, undefined);
       attempted.delete(file);
     } else if (unitFormat(file) && !documents.get(change.uri)) {
-      if (deleted) {
+      if (text === undefined) {
         index.removeFile(file);
       } else if (index.isUnitFile(file)) {
-        index.updateFile(file, fs.readFileSync(file, "utf8"));
+        index.updateFile(file, text);
       }
     }
   }

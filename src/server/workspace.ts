@@ -41,6 +41,19 @@ function walk(root: string, out: string[]) {
   }
 }
 
+/**
+ * Contents of a file, or undefined when it cannot be read (for example a
+ * file deleted since it was listed: `git ls-files` keeps listing tracked
+ * files until the deletion is staged).
+ */
+export function readText(file: string): string | undefined {
+  try {
+    return fs.readFileSync(file, "utf8");
+  } catch {
+    return undefined;
+  }
+}
+
 /** Tracked and untracked-but-not-ignored files, or a filtered walk. */
 export function listFiles(root: string): string[] {
   try {
@@ -83,11 +96,17 @@ export function defaultPythonPath(roots: string[]): string {
 export function indexRoots(index: WorkspaceIndex, roots: string[]) {
   const files = roots.flatMap(listFiles);
   for (const file of files.filter(isManagePy)) {
-    index.setProvider(file, fs.readFileSync(file, "utf8"));
+    const text = readText(file);
+    if (text !== undefined) {
+      index.setProvider(file, text);
+    }
   }
   for (const file of files) {
     if (unitFormat(file) && index.isUnitFile(file)) {
-      index.updateFile(file, fs.readFileSync(file, "utf8"));
+      const text = readText(file);
+      if (text !== undefined) {
+        index.updateFile(file, text);
+      }
     }
   }
 }

@@ -1,5 +1,5 @@
 import * as assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -8,7 +8,8 @@ import { parsePxu } from "../src/server/parsers/pxu";
 import { parseYaml } from "../src/server/parsers/yaml";
 import { ValidationIssue, validationDiagnostics } from "../src/server/validation";
 import { Validator } from "../src/server/validator";
-import { defaultPythonPath } from "../src/server/workspace";
+import { WorkspaceIndex } from "../src/server/index";
+import { defaultPythonPath, indexRoots } from "../src/server/workspace";
 
 const PYTHON = process.env.CHECKBOX_PYTHON ?? "python3";
 const skipWithoutPlainbox =
@@ -90,4 +91,20 @@ test("the default interpreter is the venv of `just setup`", () => {
   assert.equal(defaultPythonPath([path.join(tmp, "none")]), "python3");
   fs.writeFileSync(path.join(root, ".venv", "bin", "python3"), "");
   assert.equal(defaultPythonPath([path.join(tmp, "none"), root]), path.join(root, ".venv", "bin", "python3"));
+});
+
+test("tracked files deleted from disk are not indexed", () => {
+  const root = path.join(tmp, "deleted");
+  fs.mkdirSync(path.join(root, "units"), { recursive: true });
+  fs.writeFileSync(path.join(root, "manage.py"), 'setup(namespace="com.example")\n');
+  fs.writeFileSync(path.join(root, "units", "a.pxu"), "id: a\nplugin: shell\n");
+  fs.writeFileSync(path.join(root, "units", "b.pxu"), "id: b\nplugin: shell\n");
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: root, stdio: "ignore" });
+  git("init", "-q");
+  git("add", ".");
+  // Deleted but not staged: `git ls-files` still lists it
+  fs.rmSync(path.join(root, "units", "b.pxu"));
+  const index = new WorkspaceIndex();
+  indexRoots(index, [root]);
+  assert.deepEqual([...index.files.keys()], [path.join(root, "units", "a.pxu")]);
 });
