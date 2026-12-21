@@ -5,6 +5,7 @@
  * (test/parity.test.ts compares the results with plainbox itself).
  */
 
+import { jinjaProblems } from "./jinja";
 import { Field, ListItem, RawUnit, stringValue, trimmedLine, ValueLine } from "./model";
 import { PLAINBOX_NAMESPACE, qualify } from "./namespace";
 import { undeclaredEnviron } from "./environ";
@@ -760,6 +761,7 @@ export function extractUnits(unit: RawUnit, namespace: string, keepTemplated = f
   if (info.kind === "job" || isTemplate(info.kind) || info.kind === "setup_job") {
     info.problems.push(...undeclaredEnviron(unit));
   }
+  info.problems.push(...jinjaProblems(unit));
   return info.kind === "parametric template" ? [info, ...parametricInstances(unit, info, namespace)] : [info];
 }
 

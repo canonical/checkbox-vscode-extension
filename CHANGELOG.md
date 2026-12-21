@@ -16,6 +16,7 @@ First release.
   calls, ...), lines without resources and lines that fail when plainbox
   splits them at `or` / `and`.
 - Warning and quick fix for environment variables missing from `environ`.
+- Error on `template-engine: jinja2`.
 - `manage.py validate` diagnostics (plainbox unit checks) on open files,
   when `checkbox.pythonPath` can import plainbox. `checkbox.pythonPath`
   defaults to the workspace's `.venv/bin/python3` (`just setup`).

@@ -1,6 +1,7 @@
 import * as assert from "node:assert/strict";
 import { test } from "node:test";
 import { stringValue } from "../src/server/model";
+import { extractUnits } from "../src/server/references";
 import { parsePxu } from "../src/server/parsers/pxu";
 import { parseYaml } from "../src/server/parsers/yaml";
 import { classifyPattern, parseImport, parseIncludeLine, resourceNames } from "../src/server/syntax";
@@ -62,4 +63,20 @@ test("requires resource names mirror ResourceNodeVisitor", () => {
   assert.deepEqual(names("manifest.has_x == 'True'"), ["manifest"]);
   const attrs = (text: string) => resourceNames({ text, offset: 0 }).map((n) => n.attr);
   assert.deepEqual(attrs("manifest.has_x == 'True' and b"), [{ text: "has_x", offset: 9 }, undefined]);
+});
+
+test("template-engine: jinja2 is an error", () => {
+  const errors = (text: string, yaml = false) =>
+    (yaml ? parseYaml(text) : parsePxu(text)).units
+      .flatMap((u) => extractUnits(u, "ns"))
+      .flatMap((u) => u.problems.filter((p) => p.message.includes("jinja2")))
+      .map((p) => `${p.severity} ${text.slice(p.start, p.end)}`);
+  const pxu = "unit: template\ntemplate-resource: r\ntemplate-engine: jinja2\nid: a_{{ n }}\nplugin: shell\n";
+  assert.deepEqual(errors(pxu), ["error template-engine: jinja2"]);
+  assert.deepEqual(errors("unit: template\ntemplate-engine: jinja2\nid: a_{{ n }}\n", true), [
+    "error template-engine: jinja2",
+  ]);
+  // plainbox also renders Jinja2 in plain jobs
+  assert.deepEqual(errors("id: a\nplugin: shell\ntemplate-engine: jinja2\n"), ["error template-engine: jinja2"]);
+  assert.deepEqual(errors(pxu.replace("jinja2", "default")), []);
 });

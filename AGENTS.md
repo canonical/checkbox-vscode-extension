@@ -2,8 +2,14 @@
 
 This repository is a VS Code extension (TypeScript) with a language server for
 [Checkbox](https://github.com/canonical/checkbox) unit files. The server
-provides go to definition, find all references, rename, hover, completion
-and diagnostics for unit references.
+provides go to definition, find all references, rename, hover, completion,
+diagnostics (unit references, `requires` expressions, resource keys,
+`environ`, `template-engine: jinja2`, and `manage.py validate` through
+plainbox) and a quick fix for `environ`. README.md is the user-facing
+feature list; keep it in sync.
+
+The Checkbox checkout used for development and tests is `../checkbox`
+(canonical/checkbox). Its own rules are in `../checkbox/AGENTS.md`.
 
 ## Layout
 
@@ -11,6 +17,15 @@ and diagnostics for unit references.
 - `src/server/server.ts` connects the LSP handlers: document sync, watched
   files, diagnostics, definition, references, rename, hover, completion and
   code actions.
+- `src/server/workspace.ts` lists files (`listFiles`: `git ls-files -co
+  --exclude-standard`, else a filtered walk), indexes roots
+  (`indexRoots`), builds the extension's diagnostics (`fileDiagnostics`),
+  reads files (`readText`) and picks the default interpreter
+  (`defaultPythonPath`).
+- `src/server/model.ts` defines the parsed shapes (`RawUnit`, `Field`,
+  `FieldValue`, `ValueLine` with document offsets).
+- `src/server/environ.ts` finds variables a `command` expands but `environ`
+  does not declare, and builds the quick fix edits.
 - `src/server/namespace.ts` finds where each provider declares its namespace,
   which go to definition on `imports` namespaces uses.
 - `WorkspaceIndex.manifestEntries` finds `manifest entry` units by resource
@@ -57,6 +72,9 @@ and diagnostics for unit references.
 - `scripts/resource_keys.py` is the stdlib-only Python AST helper. The server
   runs it on the Python scripts of resource jobs (`analyseScripts`) and again
   when a `bin/` file changes. `--explain` shows why a script is incomplete.
+- `src/server/jinja.ts` reports `template-engine: jinja2` (any unit kind:
+  plainbox renders Jinja2 in plain jobs too). Tests that use Jinja2
+  fixtures for other checks filter this error out (`makeIndex`).
 - `scripts/validate_units.py` is a persistent plainbox worker (JSON lines on
   stdin/stdout, client in `validator.ts`). It loads every provider of the
   index (`WorkspaceIndex.managePys()`, never a `manage.py` glob: build and
@@ -64,6 +82,25 @@ and diagnostics for unit references.
   `unit.check(live=True)`. `validation.ts` maps issues to fields by name
   (YAML origins only point at the unit) and drops plainbox errors that the
   extension already reports. `dump_units.py` shares its `load_provider`.
+
+## Tests
+
+- `test/parsers.test.ts`: PXU/YAML parsing, syntax helpers, unit-level
+  problems (e.g. Jinja2).
+- `test/resolve.test.ts`: resolution, diagnostics, completion, rename,
+  references and resource expressions on in-memory providers
+  (`makeIndex`).
+- `test/resourceKeys.test.ts`: shell output reader and
+  `scripts/resource_keys.py` (needs python3).
+- `test/validation.test.ts`: `validationDiagnostics` placement, the
+  `validate_units.py` worker (needs plainbox), `defaultPythonPath`, and
+  indexing with deleted tracked files.
+- `test/repo.test.ts`: no false errors on `../checkbox`
+  (`test/checkbox-repo.ts` locates it).
+- `test/parity.test.ts`: TypeScript extraction versus `dump_units.py`.
+
+Tests that need python3, plainbox or the checkout are skipped without them,
+unless `REQUIRE_PARITY=1` (CI sets it).
 
 ## Commands
 
@@ -73,8 +110,64 @@ npm run lint   # type-check
 npm test       # compile, then run node:test suites in out/test
 # Repository and parity tests use the Checkbox checkout in $CHECKBOX_REPO
 # (default ../checkbox)
-CHECKBOX_PYTHON=../checkbox/checkbox-ng/venv/bin/python REQUIRE_PARITY=1 npm test
+CHECKBOX_PYTHON=../checkbox/.venv/bin/python3 REQUIRE_PARITY=1 npm test
+npm run package  # build the .vsix with vsce
 ```
+
+`../checkbox/.venv` is the venv that `just setup` creates in the checkout
+(checkbox-ng installed editable). It has no `black`; use another black for
+`scripts/*.py`. Run plainbox experiments from `../checkbox/checkbox-ng`
+with that interpreter.
+
+To check a change end to end, drive the built server
+(`node out/src/server/server.js --stdio`) with `vscode-jsonrpc` from
+`node_modules`: send `initialize` with `rootUri` set to `../checkbox`,
+answer `workspace/configuration` (e.g. `{ pythonPath: "" }`), open a
+document with `textDocument/didOpen` (optionally edited to trigger a
+diagnostic) and read `textDocument/publishDiagnostics` or the result of
+the request under test. Validation diagnostics arrive a few seconds after
+the others.
+
+## Workflow
+
+- Every feature or fix comes with focused tests, a check against the real
+  `../checkbox` checkout, and updates to README.md (user-facing),
+  AGENTS.md (this file) and CHANGELOG.md. CHANGELOG entries accumulate under
+  the unreleased version at the top.
+- Do not commit; the maintainer reviews and commits. Do not write PR
+  descriptions.
+- Do not switch branches or modify files in `../checkbox`; it may hold
+  the maintainer's work in progress (for example deleted, unstaged files).
+- Do not run Prettier on whole files: lines go up to about 120 columns and
+  reformatting rewrites unrelated code.
+- Release: bump `version` in package.json, then push a tag `v<version>`;
+  `.github/workflows/release.yaml` checks the tag matches, tests and
+  publishes the `.vsix`.
+
+## Pitfalls
+
+- `git ls-files` keeps listing tracked files that were deleted until the
+  deletion is staged, and watched-file events can arrive after a file is
+  gone. Read files from disk with `readText` (undefined when missing) and
+  treat a missing file as deleted; never call `fs.readFileSync` on a listed
+  path directly.
+- The `.vsix` only ships the files `.vscodeignore` allows. A new Python
+  helper under `scripts/` needs a `!scripts/<name>.py` line, or it works
+  in tests but is missing from the installed extension (check with
+  `npx vsce ls`).
+- `checkbox.pythonPath` defaults to `<workspace folder>/.venv/bin/python3`
+  when it exists, else `python3`. It is resolved in `reindex`, which runs
+  at startup and on configuration changes only.
+- The validator (`Validator`) is recreated on every `reindex`. When its
+  process exits (typically plainbox not importable), validation is disabled
+  until the next `reindex`; other features keep working. Watched-file
+  changes set `reloadValidation` so the worker reloads files from disk.
+  Only open documents are validated and get diagnostics.
+- plainbox validation needs all providers loaded together: a single
+  `manage.py validate` reports bogus "unit X is not available" errors for
+  units of sibling providers.
+- plainbox renders Jinja2 for any unit with `template-engine: jinja2`, not
+  only templates (`Unit._get_record_value_leaf`).
 
 ## Rules
 

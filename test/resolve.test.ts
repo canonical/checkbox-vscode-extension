@@ -46,7 +46,10 @@ function makeIndex(units: string, file = "/p/units/a.pxu") {
   index.setProvider("/q/manage.py", 'setup(name="other:q", namespace="ns")');
   index.updateFile("/q/units/other.pxu", OTHER);
   const entry = index.updateFile(file, units);
-  const messages = fileDiagnostics(index, entry).map((d) => `${units.slice(d.start, d.end)}: ${d.message}`);
+  // The template-engine: jinja2 error is tested in parsers.test.ts
+  const messages = fileDiagnostics(index, entry)
+    .filter((d) => !d.message.startsWith("Do not use template-engine"))
+    .map((d) => `${units.slice(d.start, d.end)}: ${d.message}`);
   return { index, entry, messages };
 }
 

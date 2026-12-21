@@ -143,6 +143,10 @@ A VS Code extension with a language server for Checkbox unit files: PXU
     as names. Expressions that crash plainbox, such as method calls, are
     not reported.
   - **Warning**: an include pattern that matches no unit.
+- **Jinja2 diagnostics** (error): `template-engine: jinja2` on any unit.
+  Checkbox no longer accepts Jinja2 in new or modified units; the message
+  points to `docs/how-to/migrate-away-jinja2.rst`. Jinja2 syntax inside the
+  fields (`{{ ... }}`, `{% ... %}`) is not reported separately.
 - **Environment diagnostics** (warning): a variable that a job's `command`
   expands (`$NAME` or `${NAME...}`) but that is not listed in `environ`.
   This is a convention only: plainbox passes every variable of the config
@@ -240,10 +244,11 @@ Some tests run against a Checkbox checkout. By default they use
   itself. It uses `scripts/dump_units.py`, which loads every provider in the
   checkout through checkbox-ng and dumps unit ids and references. Set
   `CHECKBOX_PYTHON` to a Python interpreter that can import plainbox, for
-  example `../checkbox/checkbox-ng/venv/bin/python`.
+  example `../checkbox/.venv/bin/python3` (created by `just setup` in the
+  checkout).
 
 ```bash
-CHECKBOX_PYTHON=../checkbox/checkbox-ng/venv/bin/python REQUIRE_PARITY=1 npm test
+CHECKBOX_PYTHON=../checkbox/.venv/bin/python3 REQUIRE_PARITY=1 npm test
 ```
 
 Without a checkout or an interpreter these tests are skipped, unless
